@@ -1,0 +1,6 @@
+flask>=3.0.3
+flask-cors>=4.0.1
+flask-socketio>=5.3.6
+mediapipe>=0.10.30
+opencv-python>=4.10.0
+numpy>=1.26.4
