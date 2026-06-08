@@ -684,6 +684,8 @@
   let frameCount = 0;
   let lastFpsTime = Date.now();
   let connected = false;
+  let currentIssuesHTML = '';
+  let lastUpdate = 0;
 
   function initSocket() {
     socket = io(BACKEND_URL, { transports: ['websocket', 'polling'], reconnectionDelay: 2000 });
@@ -723,6 +725,37 @@
   }
 
   // ──────────────────────────────────────────────────────────
+  // Audio Alert (Beep)
+  // ──────────────────────────────────────────────────────────
+  let audioCtx = null;
+  let lastBeepTime = 0;
+  
+  function playBeep() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    
+    const now = Date.now();
+    // Beep at most once every 2 seconds to avoid overlap
+    if (now - lastBeepTime < 2000) return;
+    lastBeepTime = now;
+    
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(800, audioCtx.currentTime); // 800Hz freq
+    
+    gain.gain.setValueAtTime(0.15, audioCtx.currentTime); // Volume
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.5);
+    
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.5);
+  }
+
+  // ──────────────────────────────────────────────────────────
   // Frame Handling
   // ──────────────────────────────────────────────────────────
   function handleFrame({ image, posture }) {
@@ -742,15 +775,28 @@
       lastFpsTime = now;
     }
 
-    if (posture.detected) {
-      updateScore(posture.metrics.score ?? 0);
-      updateMetrics(posture.metrics);
-      updateIssues(posture.issues, posture.overall);
-      document.getElementById('scoreStatus').textContent = posture.overall;
-    } else {
-      updateScore(0);
-      document.getElementById('scoreStatus').textContent = 'No person detected';
-      document.getElementById('issuesList').innerHTML = '<div class="no-data">Stand in front of the camera</div>';
+    if (now - lastUpdate >= 500) {
+      if (posture.detected) {
+        const score = posture.metrics.score ?? 0;
+        updateScore(score);
+        updateMetrics(posture.metrics);
+        updateIssues(posture.issues, posture.overall);
+        document.getElementById('scoreStatus').textContent = posture.overall;
+        
+        // Trigger beep if score is "red" (< 50)
+        if (score < 50) {
+          playBeep();
+        }
+      } else {
+        updateScore(0);
+        document.getElementById('scoreStatus').textContent = 'No person detected';
+        const noDataHtml = '<div class="no-data">Stand in front of the camera</div>';
+        if (currentIssuesHTML !== noDataHtml) {
+          document.getElementById('issuesList').innerHTML = noDataHtml;
+          currentIssuesHTML = noDataHtml;
+        }
+      }
+      lastUpdate = now;
     }
   }
 
@@ -819,19 +865,26 @@
 
   function updateIssues(issues, overall) {
     const list = document.getElementById('issuesList');
+    let newHTML = '';
+    
     if (!issues || issues.length === 0) {
-      list.innerHTML = `
+      newHTML = `
         <div class="all-good">
           <div class="all-good-icon">🎉</div>
           <div>${overall}</div>
         </div>`;
-      return;
-    }
-    list.innerHTML = issues.map((issue, i) => `
+    } else {
+      newHTML = issues.map((issue, i) => `
       <div class="issue-item">
         <span class="issue-icon">${issueIcons[i % issueIcons.length]}</span>
         <span>${issue}</span>
       </div>`).join('');
+    }
+
+    if (currentIssuesHTML !== newHTML) {
+      list.innerHTML = newHTML;
+      currentIssuesHTML = newHTML;
+    }
   }
 
   // ──────────────────────────────────────────────────────────
@@ -855,7 +908,9 @@
     document.getElementById('scoreNumber').textContent = '--';
     document.getElementById('scoreStatus').textContent = 'Waiting for analysis…';
     document.getElementById('scoreRing').style.strokeDashoffset = 345;
-    document.getElementById('issuesList').innerHTML = '<div class="no-data">Start the camera to see feedback</div>';
+    const noDataHtml = '<div class="no-data">Start the camera to see feedback</div>';
+    document.getElementById('issuesList').innerHTML = noDataHtml;
+    currentIssuesHTML = noDataHtml;
     ['shoulder','head','spine','neck'].forEach(k => {
       document.getElementById(`badge-${k}`).className = 'metric-badge idle';
       document.getElementById(`badge-${k}`).textContent = '--';
